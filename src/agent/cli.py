@@ -11,11 +11,11 @@ from pathlib import Path
 
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.sqlite import SqliteSaver
-from langgraph.types import Command
 
 from agent.config import settings
 from agent.graph import _text, build_graph
 from agent.store import Store
+from agent.tracing import Tracer
 
 
 def ask_operator(payload: dict) -> str:
@@ -49,6 +49,7 @@ def main():
     with SqliteSaver.from_conn_string(args.db) as saver:
         graph = build_graph(store, settings, policy, checkpointer=saver)
         cfg = {"configurable": {"thread_id": thread}}
+        tracer = Tracer(thread)
         print(f"conversation {thread}. ctrl+c to quit.\n")
         while True:
             try:
@@ -58,12 +59,10 @@ def main():
                 break
             if not text:
                 continue
-            result = graph.invoke({"messages": [HumanMessage(text)]}, cfg)
-            while "__interrupt__" in result:
-                decision = ask_operator(result["__interrupt__"][0].value)
-                result = graph.invoke(Command(resume=decision), cfg)
+            result = tracer.run_turn(graph, {"messages": [HumanMessage(text)]}, cfg, ask_operator)
             print(f"agent> {_text(result['messages'][-1])}\n")
             if result.get("escalated"):
+                print(f"trace: {tracer.path}")
                 print(f"[escalated to a human: {result.get('escalation_reason')}]")
                 break
 
